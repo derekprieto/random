@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File Compressor</title>
+<meta name="claude:search" content="A file compressor that runs in the browser: drop in images, videos or any other files and make them smaller without uploading them anywhere. Each file gets a compression slider with a live estimate of the new size, then a Save button. Images become JPG, WebP or PNG, videos become MP4, and other files are packed into a ZIP. Works like an online image shrinker, video compressor and zip tool in one.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@600&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: a calm, sure utility. Plain words, numbers first.
+IDEA: a packing press. Files go in big and come out small, with the new size printed on each label.
+PICTURE: the drop tray itself, with three files squeezed between two plates.
+COLOUR and TYPE: sky blue field, white tray, ink text, orange for sizes saved. Outfit 600 titles, Inter body.
+LAYOUT: sky band holds title and tray; file cards stack below in one column under a sticky toolbar.
+*/
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--card:light-dark(#ffffff,#12233a);--ink:light-dark(#10223a,#e8f1f8);--mute:light-dark(#4b5f75,#9fb4c8);--line:light-dark(#d6e1eb,#263b55);--sky:light-dark(#4fb3e8,#15456a);--hot:#ff7a1a;--hotink:light-dark(#b84f06,#ffa060);--trk:light-dark(#dce8f1,#263b55);--bad:light-dark(#c0262d,#ff8a8a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1{font:600 clamp(32px,5vw,48px)/1.05 Outfit,Inter,sans-serif;margin:0 0 8px;text-wrap:balance}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.hero{background:var(--sky)}
+.wrap{max-width:1040px;margin:0 auto}
+.lede{margin:0 0 22px;font-size:17px;max-width:60ch}
+.drop{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);align-items:center;gap:28px;background:var(--card);border-radius:18px;padding:26px 30px;cursor:pointer;outline:3px dashed color-mix(in srgb,var(--ink) 30%,transparent);outline-offset:-12px;box-shadow:0 14px 34px rgba(8,30,55,.18);transition:outline-color .15s}
+.drop:hover,.drop.over,.drop:focus-within{outline-color:var(--hot)}
+.drop svg{width:100%;height:auto;display:block}
+.drop b{display:block;font:600 26px/1.15 Outfit,Inter,sans-serif;margin-bottom:6px}
+.drop p{margin:0 0 14px;color:var(--mute)}
+.pill{display:inline-block;background:var(--ink);color:var(--bg);font-weight:600;padding:11px 20px;border-radius:999px}
+.kinds{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-size:14px;color:var(--mute)}
+.kinds span::before{content:"";display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--hot);margin-right:7px}
+#pick{position:absolute;width:1px;height:1px;opacity:0}
+.tools{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:12px max(5vw,16px)}
+.tools .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
+.tools .all{display:flex;align-items:center;gap:10px;flex:1 1 260px}
+.tools .all label{font-weight:600;white-space:nowrap}
+.tools .all input{flex:1}
+#sum{font-size:15px;color:var(--mute);flex:1 1 100%}
+#sum b{color:var(--ink)}
+button,select,input[type=number]{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;padding:0 18px;border-radius:10px;border:1.5px solid var(--ink);background:transparent;cursor:pointer;font-weight:600}
+button.main{background:var(--ink);color:var(--bg)}
+button.hotb{background:var(--hot);border-color:var(--hot);color:#1b0d00}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,select:focus-visible,input:focus-visible,.thumb:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+select,input[type=number]{min-height:44px;border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:0 10px}
+input[type=number]{width:96px}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:44px;background:transparent;margin:0;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:99px;background:linear-gradient(90deg,var(--hot) var(--v,50%),var(--trk) var(--v,50%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;margin-top:-9px;border-radius:50%;background:#fff;border:3px solid var(--ink);box-shadow:0 2px 6px rgba(0,0,0,.25)}
+input[type=range]::-moz-range-track{height:8px;border-radius:99px;background:var(--trk)}
+input[type=range]::-moz-range-progress{height:8px;border-radius:99px;background:var(--hot)}
+input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:#fff;border:3px solid var(--ink)}
+.list{display:grid;gap:16px;padding-top:24px}
+.empty{color:var(--mute);text-align:center;padding:10px 0 40px}
+.card{display:grid;grid-template-columns:150px minmax(0,1fr);gap:22px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.thumb{position:relative;border-radius:10px;overflow:hidden;background:var(--trk);aspect-ratio:1;display:grid;place-items:center}
+.thumb img,.thumb video{width:100%;height:100%;object-fit:cover;display:block}
+.thumb svg{width:56%}
+.chip{position:absolute;left:6px;bottom:6px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:600;padding:2px 8px;border-radius:6px}
+.top{display:flex;align-items:center;gap:10px}
+.name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.badge{font-size:13px;font-weight:600;border:1px solid var(--line);border-radius:6px;padding:1px 8px;color:var(--mute)}
+.x{min-height:44px;width:44px;padding:0;border:0;font-size:18px;color:var(--mute)}
+.sizes{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:2px 0 6px}
+.orig{color:var(--mute);white-space:nowrap}
+.arr{color:var(--mute)}
+.est{font:600 30px/1.1 Outfit,Inter,sans-serif;white-space:nowrap}
+.save{font-weight:600;color:var(--hotink);white-space:nowrap}
+.save.no{color:var(--bad)}
+.sl label{display:flex;justify-content:space-between;font-weight:600}
+.sl output{color:var(--hotink)}
+.ends{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--mute);margin-top:-6px}
+.opts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:12px;font-size:15px}
+.opts label{display:flex;align-items:center;gap:8px;font-weight:500}
+.hint{color:var(--mute);font-size:14px}
+.detail{font-size:14px;color:var(--mute);margin-top:8px;font-variant-numeric:tabular-nums}
+.bar{height:8px;border-radius:99px;background:var(--trk);overflow:hidden;margin-top:12px}
+.bar i{display:block;height:100%;width:0;background:var(--hot);transition:width .2s}
+.bar.ind i{width:35%;animation:slide 1.1s ease-in-out infinite}
+@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+.acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin-top:14px}
+.msg{font-size:14px;color:var(--mute)}
+.msg.err{color:var(--bad)}
+.foot{color:var(--mute);font-size:14px;padding-top:8px}
+@media(max-width:700px){.drop{grid-template-columns:1fr;gap:14px;padding:22px}.drop svg{max-width:220px}}
+@media(max-width:600px){.card{grid-template-columns:84px minmax(0,1fr);gap:14px;padding:14px}.est{font-size:26px}.ends span:last-child{text-align:right}}
+@media(prefers-reduced-motion:reduce){.bar.ind i{animation:none;width:100%;opacity:.5}.drop{transition:none}}
+</style>
+</head>
+<body>
+<header class="band hero">
+  <div class="wrap">
+    <h1>Compress files, videos and images</h1>
+    <p class="lede">Everything runs in your browser. Your files never leave your device.</p>
+    <label class="drop" id="drop" for="pick">
+      <svg viewBox="0 0 260 150" aria-hidden="true">
+        <defs>
+          <path id="pg" d="M0 6a6 6 0 0 1 6-6h30l16 16v46a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6z"/>
+        </defs>
+        <rect x="16" y="6" width="228" height="16" rx="5" fill="var(--ink)"/>
+        <rect x="16" y="128" width="228" height="16" rx="5" fill="var(--ink)"/>
+        <path d="M130 26v10m-6-5 6 6 6-6M130 124v-10m-6 5 6-6 6 6" stroke="var(--hot)" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <g transform="translate(30 44) scale(1.05 .92)">
+          <use href="#pg" fill="#4fb3e8" stroke="var(--ink)" stroke-width="2.5"/>
+          <circle cx="15" cy="24" r="6" fill="#fff"/>
+          <path d="M5 60l15-20 10 12 7-8 11 16z" fill="var(--ink)"/>
+        </g>
+        <g transform="translate(103 44) scale(1.05 .92)">
+          <use href="#pg" fill="#fff" stroke="var(--ink)" stroke-width="2.5"/>
+          <path d="M19 26v24l20-12z" fill="var(--hot)"/>
+        </g>
+        <g transform="translate(176 44) scale(1.05 .92)">
+          <use href="#pg" fill="#fff" stroke="var(--ink)" stroke-width="2.5"/>
+          <path d="M10 28h32M10 38h32M10 48h22" stroke="var(--ink)" stroke-width="3" stroke-linecap="round"/>
+        </g>
+      </svg>
+      <div>
+        <b>Drop files here</b>
+        <p>Or paste them, or pick them from your device. Add as many as you like.</p>
+        <span class="pill">Choose files</span>
+        <div class="kinds"><span>Images to JPG, WebP or PNG</span><span>Videos to MP4</span><span>Anything else to ZIP</span></div>
+      </div>
+      <input id="pick" type="file" multiple>
+    </label>
+  </div>
+</header>
+
+<div class="tools" id="tools" hidden>
+  <div class="wrap">
+    <div class="all"><label for="all">All files</label><input id="all" type="range" min="0" max="100" step="1" value="60"><output id="allv">60%</output></div>
+    <button class="main" id="goall" type="button">Compress all</button>
+    <button id="saveall" type="button" disabled>Save all as .zip</button>
+    <button id="clear" type="button">Clear</button>
+    <div id="sum" role="status"></div>
+  </div>
+</div>
+
+<main class="band" style="padding-top:0">
+  <div class="wrap">
+    <div class="list" id="list"></div>
+    <p class="empty" id="empty">No files yet. Each file you add gets its own slider and a size estimate.</p>
+    <p class="foot">Higher compression lowers quality and size. Video uses your device's built-in encoder, so speed depends on your device. Chrome, Edge and Safari work best for video.</p>
+  </div>
+</main>
+
+<script type="module">
+{
+const $=(s,r=document)=>r.querySelector(s);
+const list=$('#list'),tools=$('#tools'),pick=$('#pick'),drop=$('#drop'),all=$('#all'),sum=$('#sum');
+const items=[];let nid=0;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtB=b=>{if(b<1024)return Math.round(b)+' B';const u=['KB','MB','GB'];let i=-1;do{b/=1024;i++}while(b>=1024&&i<2);return(b<10?b.toFixed(2):b<100?b.toFixed(1):Math.round(b))+' '+u[i]};
+const pct=(a,b)=>Math.round((1-b/a)*100);
+const even=n=>Math.max(2,Math.round(n/2)*2);
+const base=n=>n.replace(/\.[^.]+$/,'')||'file';
+const mbps=b=>b>=1e6?(b/1e6).toFixed(1)+' Mbps':Math.round(b/1e3)+' kbps';
+const hms=s=>{s=Math.round(s);const m=Math.floor(s/60);return m+':'+String(s%60).padStart(2,'0')};
+const lvl=s=>1+Math.round(s/100*8);
+let ffP,mbP;
+const getFF=()=>ffP||(ffP=import('./fflate.mjs').catch(e=>{ffP=null;throw new Error('The zip tool failed to load. Reload and try again.')}));
+const getMB=()=>mbP||(mbP=import('./mediabunny.min.mjs').catch(e=>{mbP=null;throw new Error('The video tool failed to load. Reload and try again.')}));
+const dlP=(async()=>{try{return window.claude&&window.claude.use?await window.claude.use('downloads'):null}catch(e){return null}})();
+const zipP=(F,files)=>new Promise((res,rej)=>F.zip(files,{},(e,d)=>e?rej(e):res(d)));
+
+const VEXT=/\.(mp4|m4v|mov|webm|mkv|ogv)$/i,IEXT=/\.(jpe?g|png|webp|bmp|avif|heic|heif|tiff?)$/i;
+function kindOf(f){const t=f.type||'';if(/gif|svg/.test(t)||/\.(gif|svg)$/i.test(f.name))return'file';if(t.startsWith('image/')||IEXT.test(f.name))return'image';if(t.startsWith('video/')||VEXT.test(f.name))return'video';return'file'}
+
+function say(it,t,err){const m=$('.msg',it.el);m.textContent=t;m.classList.toggle('err',!!err)}
+function setBar(it,v){const b=$('.bar',it.el);b.classList.toggle('ind',v<0);$('i',b).style.width=v<0?'':Math.round(v*100)+'%'}
+
+async function saveBlob(blob,name,show){
+  const d=await dlP;
+  if(d){try{await d.save({filename:name,data:blob});show('Saved '+name)}catch(e){const c=e&&e.code;show(c==='declined'?'Save cancelled':c==='rate_limited'?'A save is already open. Try again in a moment.':'Could not save: '+((e&&e.message)||c||e),c!=='declined')}return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);show('Saved '+name);
+}
+
+/* ---------- images ---------- */
+async function imgReady(it){
+  if(it.bmp)return it.bmp;
+  try{it.bmp=await createImageBitmap(it.f,{imageOrientation:'from-image'})}
+  catch(e){try{it.bmp=await createImageBitmap(it.f)}catch(e2){throw new Error(/hei[cf]/i.test(it.f.type+it.f.name)?"This browser can't open HEIC photos. Open this page in Safari, or convert to JPG first.":"This browser can't open this image.")}}
+  return it.bmp;
+}
+function iPlan(it,s){const W=it.bmp.width,H=it.bmp.height,png=it.fmt==='png';const q=+(0.92-0.6*s/100).toFixed(2);const k=png?1-0.5*s/100:s<=50?1:1-(s-50)/100;return{q,w:Math.max(1,Math.round(W*k)),h:Math.max(1,Math.round(H*k)),W,H,png}}
+async function encImg(it){
+  const s=it.s,p=iPlan(it,s),c=document.createElement('canvas');c.width=p.w;c.height=p.h;
+  const x=c.getContext('2d'),type={jpg:'image/jpeg',webp:'image/webp',png:'image/png'}[it.fmt];
+  if(it.fmt==='jpg'){x.fillStyle='#fff';x.fillRect(0,0,p.w,p.h)}
+  x.imageSmoothingQuality='high';x.drawImage(it.bmp,0,0,p.w,p.h);
+  const blob=await new Promise(r=>c.toBlob(r,type,p.png?undefined:p.q));
+  if(!blob)throw new Error('Could not encode this image. It may be too large for this browser.');
+  if(blob.type!==type&&it.fmt==='webp'){it.fmt='jpg';$('select',it.el).value='jpg';say(it,"This browser can't make WebP, so JPG is used.");return encImg(it)}
+  return{s,fmt:it.fmt,blob,ext:it.fmt};
+}
+
+/* ---------- video ---------- */
+async function vidMeta(it){
+  const M=await getMB();
+  const input=new M.Input({source:new M.BlobSource(it.f),formats:M.ALL_FORMATS});
+  let vt;try{vt=await input.getPrimaryVideoTrack()}catch(e){throw new Error("Can't read this video format. MP4, MOV, WebM and MKV work.")}
+  if(!vt)throw new Error('No video track found in this file.');
+  const at=await input.getPrimaryAudioTrack(),dur=await input.computeDuration();
+  if(!(dur>0))throw new Error('Could not read the video length.');
+  it.meta={dur,w:vt.displayWidth,h:vt.displayHeight,audio:!!at};
+}
+function vPlan(it,s){
+  const{dur,w,h,audio}=it.meta,src=it.f.size*8/dur,short=Math.min(w,h);
+  const cap=s<35?1e9:s<60?1080:s<80?720:480,k=short>cap?cap/short:1;
+  const ow=even(w*k),oh=even(h*k),abr=audio?(s<50?128e3:s<80?96e3:64e3):0;
+  const f=0.85-0.77*s/100,floor=ow*oh*30*0.02;
+  let vbr=Math.max(floor,src*f-abr);vbr=Math.round(Math.min(vbr,Math.max(src-abr,2e5)*0.95));
+  return{ow,oh,vbr,abr,est:(vbr+abr)*dur/8*1.02+4e4};
+}
+async function encVid(it){
+  const M=await getMB(),p=vPlan(it,it.s);
+  const vc=await M.getFirstEncodableVideoCodec(['avc','vp9','av1','vp8'],{width:p.ow,height:p.oh});
+  if(!vc)throw new Error("This browser can't encode video. Try Chrome, Edge or Safari.");
+  const webm=vc==='vp8';
+  const ac=p.abr?await M.getFirstEncodableAudioCodec(webm?['opus','vorbis']:['aac','opus']):null;
+  const input=new M.Input({source:new M.BlobSource(it.f),formats:M.ALL_FORMATS});
+  const output=new M.Output({format:webm?new M.WebMOutputFormat():new M.Mp4OutputFormat({fastStart:'in-memory'}),target:new M.BufferTarget()});
+  const conv=await M.Conversion.init({input,output,
+    video:{codec:vc,width:p.ow,height:p.oh,fit:'contain',quality:new M.Quality({bitrate:p.vbr}),forceTranscode:true},
+    audio:ac?{codec:ac,quality:new M.Quality({bitrate:p.abr})}:{discard:true}});
+  if(!conv.isValid)throw new Error('Cannot convert this video ('+conv.discardedTracks.map(d=>d.reason).join(', ')+').');
+  conv.onProgress=v=>setBar(it,v);
+  it.conv=conv;
+  await conv.execute();
+  return{blob:new Blob([output.target.buffer],{type:webm?'video/webm':'video/mp4'}),ext:webm?'webm':'mp4'};
+}
+
+/* ---------- other files (zip) ---------- */
+async function zipEst(it){
+  const F=await getFF(),n=it.f.size,L=lvl(it.s),CH=262144,over=120+2*it.f.name.length;
+  it.zc=it.zc||{};if(it.zc[L])return it.zc[L];
+  let inp=0,out=0;
+  if(n<=3*CH){out=F.deflateSync(new Uint8Array(await it.f.arrayBuffer()),{level:L}).length;inp=n||1}
+  else for(const pos of[0,Math.floor((n-CH)/2),n-CH]){const u=new Uint8Array(await it.f.slice(pos,pos+CH).arrayBuffer());out+=F.deflateSync(u,{level:L}).length;inp+=CH}
+  return it.zc[L]=Math.round(Math.min(n,n*out/inp))+over;
+}
+async function zipOne(it){
+  const F=await getFF(),u=new Uint8Array(await it.f.arrayBuffer());
+  return{blob:new Blob([await zipP(F,{[it.f.name]:[u,{level:lvl(it.s)}]})],{type:'application/zip'}),ext:'zip'};
+}
+
+/* ---------- cards ---------- */
+const KL={image:'Image',video:'Video',file:'File'};
+function card(it){
+  const el=it.el=document.createElement('article');el.className='card';
+  el.innerHTML=`<div class="thumb"></div><div class="info">
+<div class="top"><b class="name"></b><span class="badge">${KL[it.kind]}</span><button class="x" type="button" aria-label="Remove file">✕</button></div>
+<div class="sizes"><span class="orig"></span><span class="arr" aria-hidden="true">→</span><span class="est">…</span><span class="save"></span></div>
+<div class="sl"><label for="s${it.id}">Compression <output></output></label><input id="s${it.id}" type="range" min="0" max="100" step="1"><div class="ends"><span>Light, best quality</span><span>Max, smallest file</span></div></div>
+<div class="opts"></div><div class="detail"></div><div class="bar" hidden><i></i></div>
+<div class="acts"><button class="go main" type="button">Compress</button><button class="get hotb" type="button" hidden>Save</button><button class="stop" type="button" hidden>Stop</button><span class="msg" role="status"></span></div></div>`;
+  $('.name',el).textContent=it.f.name;$('.name',el).title=it.f.name;
+  $('.orig',el).textContent=fmtB(it.f.size);
+  const th=$('.thumb',el);it.url=URL.createObjectURL(it.f);
+  if(it.kind==='image'){th.innerHTML='<img alt="">';$('img',th).src=it.url}
+  else if(it.kind==='video'){th.innerHTML='<video muted playsinline preload="metadata"></video>';$('video',th).src=it.url+'#t=0.1'}
+  else{const ext=esc((it.f.name.includes('.')?it.f.name.split('.').pop():'file').slice(0,4).toUpperCase());th.innerHTML=`<svg viewBox="0 0 52 68" aria-hidden="true"><path d="M0 6a6 6 0 0 1 6-6h30l16 16v46a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6z" fill="var(--card)" stroke="var(--ink)" stroke-width="2.5"/><text x="26" y="50" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)" font-family="Inter,sans-serif">${ext}</text></svg>`}
+  const opts=$('.opts',el);
+  if(it.kind==='image'){
+    opts.innerHTML=`<label>Format <select><option value="jpg">JPG, works everywhere</option><option value="webp">WebP, smaller</option><option value="png">PNG, lossless</option></select></label>`;
+    const sel=$('select',opts);sel.value=it.fmt;sel.onchange=()=>{it.fmt=sel.value;refresh(it)};
+  }else if(it.kind==='video'){
+    opts.innerHTML=`<label>Fit under <input type="number" min="1" step="any" inputmode="decimal" placeholder="25"> MB</label><span class="hint">Type a size and the slider moves to match.</span>`;
+    const inp=$('input',opts);inp.onchange=()=>fitTo(it,parseFloat(inp.value));
+  }else opts.innerHTML='<span class="hint">Packed into a .zip. Files that are already compressed (JPG, MP4, ZIP, most PDFs) barely shrink.</span>';
+  const r=$('input[type=range]',el);r.oninput=()=>{it.s=+r.value;refresh(it)};
+  $('.go',el).onclick=()=>compress(it);
+  $('.get',el).onclick=()=>saveBlob(it.out,it.outName,(t,e)=>say(it,t,e));
+  $('.stop',el).onclick=()=>{if(it.conv){it.stopped=true;it.conv.cancel()}};
+  $('.x',el).onclick=()=>{if(it.conv){it.stopped=true;it.conv.cancel()}URL.revokeObjectURL(it.url);if(it.outUrl)URL.revokeObjectURL(it.outUrl);items.splice(items.indexOf(it),1);el.remove();syncTools()};
+  th.onclick=()=>{if(it.kind!=='image'||!it.outUrl)return;it.before=!it.before;$('img',th).src=it.before?it.url:it.outUrl;$('.chip',th).textContent=it.before?'Before':'After'};
+  list.append(el);
+}
+function fitTo(it,mb){
+  if(!(mb>0)||!it.meta)return;const T=mb*1048576;let s=100;
+  for(let i=0;i<=100;i++)if(vPlan(it,i).est*1.03<=T){s=i;break}
+  it.s=s;refresh(it);const e=vPlan(it,s).est;
+  e*1.03>T?say(it,'The smallest this can get is about '+fmtB(e)+'.',true):say(it,'Slider set to '+s+'% to fit under '+mb+' MB.');
+}
+async function init(it){
+  try{
+    if(it.kind==='image')await imgReady(it);
+    else if(it.kind==='video'){say(it,'Reading video…');await vidMeta(it);say(it,'')}
+    it.ready=true;
+  }catch(e){it.bad=true;say(it,e.message||String(e),true);$('.go',it.el).disabled=true;$('.est',it.el).textContent='Not supported';syncTools();return}
+  refresh(it);
+}
+function setEst(it,n,approx){
+  it.est=n;$('.est',it.el).textContent=(approx?'≈ ':'')+fmtB(n);
+  const d=pct(it.f.size,n),sv=$('.save',it.el);sv.textContent=d>0?'−'+d+'%':'not smaller';sv.classList.toggle('no',d<=0);syncTools();
+}
+function stale(it){
+  it.out=null;$('.get',it.el).hidden=true;$('.go',it.el).hidden=false;say(it,'');
+  const th=$('.thumb',it.el);
+  if(it.outUrl){URL.revokeObjectURL(it.outUrl);it.outUrl=null;it.before=false;
+    if(it.kind==='image'){$('img',th).src=it.url;const c=$('.chip',th);if(c)c.remove()}
+    if(it.kind==='video'){const v=$('video',th);v.controls=false;v.src=it.url+'#t=0.1'}}
+}
+function refresh(it){
+  const el=it.el,s=it.s,r=$('input[type=range]',el);
+  r.value=s;r.style.setProperty('--v',s+'%');$('output',el).textContent=s+'%';
+  if(it.out)stale(it);
+  if(!it.ready)return;
+  if(it.kind==='video'){const p=vPlan(it,s),m=it.meta;$('.detail',el).textContent=`${m.w}×${m.h} → ${p.ow}×${p.oh} · ${mbps(p.vbr)} video${p.abr?' · '+p.abr/1e3+' kbps audio':''} · ${hms(m.dur)} long`;setEst(it,p.est,true);return}
+  if(it.kind==='image'){const p=iPlan(it,s);$('.detail',el).textContent=`${p.W}×${p.H} → ${p.w}×${p.h} · ${p.png?'lossless':'quality '+Math.round(p.q*100)+'%'}`}
+  else $('.detail',el).textContent='Zip level '+lvl(s)+' of 9';
+  $('.est',el).textContent='…';clearTimeout(it.t);it.t=setTimeout(()=>estimate(it),180);
+}
+async function estimate(it){
+  const tok=it.tok=(it.tok||0)+1;
+  try{
+    if(it.kind==='image'){const r=await encImg(it);if(tok!==it.tok)return;it.pend=r;setEst(it,r.blob.size,false)}
+    else{const n=await zipEst(it);if(tok!==it.tok)return;setEst(it,n,true)}
+  }catch(e){if(tok===it.tok)say(it,e.message||String(e),true)}
+}
+async function compress(it){
+  if(it.busy||it.bad||!it.ready||it.out)return;
+  it.busy=true;const el=it.el,go=$('.go',el),stop=$('.stop',el),bar=$('.bar',el);
+  go.disabled=true;say(it,it.kind==='video'?'Compressing video…':'Compressing…');bar.hidden=false;setBar(it,it.kind==='video'?0:-1);syncTools();
+  try{
+    let r;
+    if(it.kind==='image'){const p=it.pend;r=p&&p.s===it.s&&p.fmt===it.fmt?p:await encImg(it)}
+    else if(it.kind==='video'){stop.hidden=false;r=await encVid(it)}
+    else r=await zipOne(it);
+    it.out=r.blob;it.outName=it.kind==='file'?base(it.f.name)+'.zip':base(it.f.name)+'-compressed.'+r.ext;
+    setEst(it,r.blob.size,false);
+    const d=pct(it.f.size,r.blob.size);
+    say(it,d>0?'Done. '+fmtB(it.f.size-r.blob.size)+' smaller.':'Done, but it is not smaller. Keep your original or move the slider right.',d<=0);
+    go.hidden=true;$('.get',el).hidden=false;
+    it.outUrl=URL.createObjectURL(r.blob);const th=$('.thumb',el);
+    if(it.kind==='image'){$('img',th).src=it.outUrl;th.insertAdjacentHTML('beforeend','<span class="chip">After</span>');th.title='Tap to compare before and after'}
+    if(it.kind==='video'){const v=$('video',th);v.src=it.outUrl;v.controls=true}
+  }catch(e){
+    if(it.stopped||(e&&e.name==='ConversionCanceledError'))say(it,'Stopped.');
+    else say(it,(e&&e.message)||String(e),true);
+  }finally{it.busy=false;it.conv=null;it.stopped=false;go.disabled=false;stop.hidden=true;bar.hidden=true;syncTools()}
+}
+
+/* ---------- toolbar ---------- */
+function syncTools(){
+  tools.hidden=!items.length;$('#empty').hidden=!!items.length;
+  const ok=items.filter(i=>!i.bad),inp=ok.reduce((a,i)=>a+i.f.size,0),out=ok.reduce((a,i)=>a+(i.out?i.out.size:i.est||i.f.size),0),done=ok.filter(i=>i.out).length;
+  const approx=ok.some(i=>!i.out);
+  sum.innerHTML=ok.length?`<b>${ok.length} file${ok.length>1?'s':''}</b> · ${fmtB(inp)} → <b>${approx?'≈ ':''}${fmtB(out)}</b> · ${done} of ${ok.length} done`:'';
+  $('#saveall').disabled=!done;$('#goall').disabled=done===ok.length||items.some(i=>i.busy);
+}
+function add(files){
+  for(const f of files){
+    const it={id:++nid,f,kind:kindOf(f),s:+all.value};
+    if(it.kind==='image')it.fmt=/jpe?g/i.test(f.type)||/\.jpe?g$/i.test(f.name)?'jpg':'webp';
+    items.push(it);card(it);refresh(it);init(it);
+  }
+  syncTools();
+  if(files.length)tools.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
+}
+pick.onchange=()=>{add([...pick.files]);pick.value=''};
+const setAll=()=>{all.style.setProperty('--v',all.value+'%');$('#allv').textContent=all.value+'%'};setAll();
+all.oninput=()=>{setAll();for(const it of items){if(it.busy)continue;it.s=+all.value;refresh(it)}};
+$('#goall').onclick=async()=>{for(const it of items.slice())if(items.includes(it)&&!it.out)await compress(it)};
+$('#clear').onclick=()=>{for(const it of items.slice())$('.x',it.el).click()};
+const tmsg=(t,e)=>{sum.textContent=t;sum.style.color=e?'var(--bad)':'';setTimeout(()=>{sum.style.color='';syncTools()},4000)};
+$('#saveall').onclick=async()=>{
+  const done=items.filter(i=>i.out);if(!done.length)return;
+  const b=$('#saveall');b.disabled=true;sum.textContent='Packing '+done.length+' files…';
+  try{
+    const F=await getFF(),files={},used=new Set();
+    for(const it of done){
+      const zipd=it.kind==='file',n=zipd?it.f.name:it.outName;
+      const data=new Uint8Array(await(zipd?it.f:it.out).arrayBuffer());
+      let k=n,i=2;while(used.has(k))k=n.replace(/(\.[^.]*)?$/,m=>' ('+(i++)+')'+m);used.add(k);
+      files[k]=[data,{level:zipd?lvl(it.s):0}];
+    }
+    const z=await zipP(F,files);
+    await saveBlob(new Blob([z],{type:'application/zip'}),'compressed-files.zip',tmsg);
+  }catch(e){tmsg('Could not pack files: '+((e&&e.message)||e),true)}
+  finally{b.disabled=false}
+};
+['dragenter','dragover'].forEach(t=>document.addEventListener(t,e=>{e.preventDefault();drop.classList.add('over')}));
+['dragleave','dragend'].forEach(t=>document.addEventListener(t,e=>{if(!e.relatedTarget)drop.classList.remove('over')}));
+document.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('over');const fs=[...((e.dataTransfer&&e.dataTransfer.files)||[])];if(fs.length)add(fs)});
+document.addEventListener('paste',e=>{const fs=[...((e.clipboardData&&e.clipboardData.files)||[])];if(fs.length){e.preventDefault();add(fs)}});
+syncTools();
+}
+</script>
+</body>
+</html>
