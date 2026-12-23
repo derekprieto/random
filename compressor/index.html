@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>File Compressor</title>
-<meta name="claude:search" content="A file compressor that runs in the browser: drop in images, videos or any other files and make them smaller without uploading them anywhere. Each file gets a compression slider with a live estimate of the new size, then a Save button. Images become JPG, WebP or PNG, videos become MP4, and other files are packed into a ZIP. Handles videos of several gigabytes and can be installed as a desktop app. Works like an online image shrinker, video compressor and zip tool in one.">
+<meta name="claude:search" content="A file compressor that runs in the browser: drop in images, videos or any other files and make them smaller without uploading them anywhere. Each file gets a compression slider with a live estimate of the new size, videos get a before and after quality test, then a Save button. Images become JPG, WebP or PNG, videos become MP4, and other files are packed into a ZIP. Handles videos of several gigabytes and can be installed as a desktop app. Works like an online image shrinker, video compressor and zip tool in one.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@600&display=swap" rel="stylesheet">
@@ -88,6 +88,8 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;bac
 .acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin-top:14px}
 .msg{font-size:14px;color:var(--mute)}
 .msg.err{color:var(--bad)}
+.look{font-weight:600;font-size:15px;margin-top:10px}.look.no{color:var(--bad)}.look:empty{display:none}
+.cmp{margin-top:12px}.cv{position:relative;border-radius:10px;overflow:hidden}.cv canvas{display:block;width:100%;height:auto}.cv canvas+canvas{position:absolute;inset:0;height:100%}.chip.r{left:auto;right:6px}.cl{display:block;font-size:14px;font-weight:600;margin-top:8px}
 .foot{color:var(--mute);font-size:14px;padding-top:8px}
 @media(max-width:700px){.drop{grid-template-columns:1fr;gap:14px;padding:22px}.drop svg{max-width:220px}}
 @media(max-width:600px){.card{grid-template-columns:84px minmax(0,1fr);gap:14px;padding:14px}.est{font-size:26px}.ends span:last-child{text-align:right}}
@@ -135,7 +137,7 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;bac
 
 <div class="tools" id="tools" hidden>
   <div class="wrap">
-    <div class="all"><label for="all">All files</label><input id="all" type="range" min="0" max="100" step="1" value="60"><output id="allv">60%</output></div>
+    <div class="all"><label for="all">All files</label><input id="all" type="range" min="0" max="100" step="1" value="40"><output id="allv">40%</output></div>
     <button class="main" id="goall" type="button">Compress all</button>
     <button id="saveall" type="button" disabled>Save all as .zip</button>
     <button id="clear" type="button">Clear</button>
@@ -247,50 +249,93 @@ async function encImg(it){
 }
 
 /* ---------- video ---------- */
+const VN={avc:'H.264',hevc:'H.265 (HEVC)',vp8:'VP8',vp9:'VP9',av1:'AV1'},MP4A=['aac','mp3','ac3','eac3'];
+const openIn=(M,blob)=>new M.Input({source:new M.BlobSource(blob),formats:M.ALL_FORMATS});
 async function vidMeta(it){
-  const M=await getMB();
-  const input=new M.Input({source:new M.BlobSource(it.f),formats:M.ALL_FORMATS});
-  let vt;try{vt=await input.getPrimaryVideoTrack()}catch(e){throw new Error("Can't read this video format. MP4, MOV, WebM and MKV work.")}
-  if(!vt)throw new Error('No video track found in this file.');
+  const M=await getMB(),input=openIn(M,it.f);
+  let vt;try{vt=await input.getPrimaryVideoTrack()}catch(e){throw new Error("Can't read this file. It may be damaged, not fully downloaded, or not really a video.")}
+  if(!vt)throw new Error('No video found in this file.');
+  // Without this check the encoder would drop the picture and still report success
+  if(!await vt.canDecode()){const n=VN[vt.codec];throw new Error((n?'This video is '+n+", and this browser can't read that format.":"This video uses an old or unusual format that browsers can't read.")+(vt.codec==='hevc'?' On Windows, install "HEVC Video Extensions" from the Microsoft Store, restart the browser and try again.':''))}
   const at=await input.getPrimaryAudioTrack(),dur=await input.computeDuration();
   if(!(dur>0))throw new Error('Could not read the video length.');
-  it.meta={dur,w:vt.displayWidth,h:vt.displayHeight,audio:!!at};
+  let fps=Math.min(120,Math.max(10,(await vt.computePacketStats(240)).averagePacketRate||30));
+  // snap to the standard rate; above 30 fps the encoder must be told it, or it spends 2x the bitrate asked for
+  fps=[24000/1001,24,25,30000/1001,30,48,50,60000/1001,60,120].reduce((m,x)=>Math.abs(x-fps)<Math.abs(m-fps)?x:m,30);
+  let abr=0,acopy=false;
+  if(at){acopy=MP4A.includes(at.codec)||!await at.canDecode();abr=acopy?Math.round((await at.computePacketStats(300)).averageBitrate)||128e3:160e3}
+  it.meta={dur,w:vt.displayWidth,h:vt.displayHeight,fps,codec:vt.codec,audio:!!at,abr,acopy};
 }
+/* ref = bitrate at which H.264 looks good for this frame size and rate (6 Mbps at 1080p30) */
+const refRate=(w,h,fps)=>6e6*Math.pow(w*h/2073600,.75)*Math.sqrt(fps/30);
 function vPlan(it,s){
-  const{dur,w,h,audio}=it.meta,src=it.f.size*8/dur,short=Math.min(w,h);
-  const cap=s<35?1e9:s<60?1080:s<80?720:480,k=short>cap?cap/short:1;
-  const ow=even(w*k),oh=even(h*k),abr=audio?(s<50?128e3:s<80?96e3:64e3):0;
-  const f=0.85-0.77*s/100,floor=ow*oh*30*0.02;
-  let vbr=Math.max(floor,src*f-abr);vbr=Math.round(Math.min(vbr,Math.max(src-abr,2e5)*0.95));
-  return{ow,oh,vbr,abr,est:(vbr+abr)*dur/8*1.02+4e4};
+  const{dur,w,h,fps,abr}=it.meta,src=Math.max(1e5,it.f.size*8/dur-abr),short=Math.min(w,h);
+  const at=c=>{const k=c&&short>c?c/short:1,ow=even(w*k),oh=even(h*k);return{ow,oh,ref:refRate(ow,oh,fps)}};
+  let z=at(it.res||0),vbr;
+  if(it.fit){
+    vbr=it.fit*.95*8/dur-abr;
+    if(!it.res)for(const c of[1080,720,480,360])if(vbr<.35*z.ref&&c<short)z=at(c);
+    vbr=Math.min(vbr,src*.9);
+  }else{const hi=Math.min(src*.9,1.6*z.ref),lo=Math.min(src*.5,.35*z.ref);vbr=hi*Math.pow(lo/hi,s/100)}
+  vbr=Math.round(Math.max(1e5,vbr));
+  const q=vbr/Math.min(z.ref,src);
+  return{...z,vbr,abr,q,look:q>=.65?'Should look very close to the original':q>=.42?'Some quality loss':'Clear quality loss',est:(vbr+abr)*dur/8*1.01+2e4,tight:src<.55*refRate(w,h,fps)};
+}
+async function runConv(it,p,vc,sink,trim,prog){
+  const M=await getMB(),ext=vc==='vp8'?'webm':'mp4',{audio,acopy}=it.meta;
+  const output=new M.Output({format:ext==='webm'?new M.WebMOutputFormat():new M.Mp4OutputFormat({fastStart:sink.disk?false:'in-memory'}),target:new M.StreamTarget(sink.ws,{chunked:true})});
+  let au={discard:true};
+  if(audio&&!trim)au=acopy&&ext==='mp4'?{}:{codec:await M.getFirstEncodableAudioCodec(ext==='webm'?['opus']:['aac','opus'])||'opus',quality:new M.Quality({bitrate:160e3})};
+  const conv=await M.Conversion.init({input:openIn(M,it.f),output,tracks:'primary',...(trim?{trim}:{}),
+    video:{codec:vc,width:p.ow,height:p.oh,fit:'contain',quality:new M.Quality({bitrate:p.vbr}),forceTranscode:true,...(it.meta.fps>33?{frameRate:it.meta.fps}:{})},audio:au});
+  const lost=conv.discardedTracks.filter(d=>d.reason!=='discarded_by_user').map(d=>d.track.type);
+  if(!conv.isValid||lost.includes('video'))throw new Error("This browser can't convert this video's format.");
+  conv.onProgress=prog;it.conv=conv;
+  await conv.execute();
+  return{ext,mute:lost.includes('audio')};
+}
+async function pickCodec(p){
+  const M=await getMB(),vc=await M.getFirstEncodableVideoCodec(['avc','hevc','vp9','av1','vp8'],{width:p.ow,height:p.oh,quality:new M.Quality({bitrate:p.vbr})});
+  if(!vc)throw new Error("This browser can't make video at this size. Pick a lower resolution, or try Chrome or Edge.");
+  return vc;
 }
 async function encVid(it){
-  const M=await getMB(),p=vPlan(it,it.s);
-  const vc=await M.getFirstEncodableVideoCodec(['avc','hevc','vp9','av1','vp8'],{width:p.ow,height:p.oh});
-  if(!vc)throw new Error("This browser can't encode video. Try Chrome, Edge or Safari.");
-  const webm=vc==='vp8',ext=webm?'webm':'mp4',type='video/'+ext;
-  const ac=p.abr?await M.getFirstEncodableAudioCodec(webm?['opus','vorbis']:['aac','opus']):null;
+  const M=await getMB(),p=vPlan(it,it.s),vc=await pickCodec(p),ext=vc==='vp8'?'webm':'mp4';
   for(const useDisk of[true,false]){
-    const sink=await makeSink(ext,type,p.est,useDisk);
+    const sink=await makeSink(ext,'video/'+ext,p.est,useDisk);
     try{
-      const input=new M.Input({source:new M.BlobSource(it.f),formats:M.ALL_FORMATS});
-      const output=new M.Output({format:webm?new M.WebMOutputFormat():new M.Mp4OutputFormat({fastStart:sink.disk?false:'in-memory'}),target:new M.StreamTarget(sink.ws,{chunked:true})});
-      const conv=await M.Conversion.init({input,output,
-        video:{codec:vc,width:p.ow,height:p.oh,fit:'contain',quality:new M.Quality({bitrate:p.vbr}),forceTranscode:true},
-        audio:ac?{codec:ac,quality:new M.Quality({bitrate:p.abr})}:{discard:true}});
-      if(!conv.isValid)throw new Error('Cannot convert this video ('+conv.discardedTracks.map(d=>d.reason).join(', ')+').');
       const t0=performance.now();let last=0;
-      conv.onProgress=v=>{setBar(it,v);const now=performance.now();if(now-last>1000&&v>0.005){last=now;say(it,'Compressing… '+Math.round(v*100)+'% · '+left((now-t0)/v*(1-v)/1000)+'. Keep this tab open.')}};
-      it.conv=conv;
-      await conv.execute();
+      const r=await runConv(it,p,vc,sink,null,v=>{setBar(it,v);const now=performance.now();if(now-last>1000&&v>0.005){last=now;say(it,'Compressing… '+Math.round(v*100)+'% · '+left((now-t0)/v*(1-v)/1000)+'. Keep this tab open.')}});
+      const blob=await sink.done();
+      // reopen the result: only a real, full-length video counts as done
+      const chk=openIn(M,blob),cv=await chk.getPrimaryVideoTrack(),cd=cv?await cv.computeDuration():0;
+      if(!cv||cd<it.meta.dur*.97-1)throw new Error('The result came out incomplete, so it was thrown away. Your original is untouched.');
       it.drop=()=>sink.drop();
-      return{blob:await sink.done(),ext,codec:vc};
+      return{blob,ext,note:r.mute?' Warning: the sound could not be kept.':''};
     }catch(e){
       sink.drop();
       if(useDisk&&sink.disk&&isQuota(e)&&!it.stopped){say(it,'Disk storage failed ('+((e&&e.message)||e)+'). Retrying in memory…');continue}
       throw e;
     }
   }
+}
+/* quality preview: compress 3 s from the middle, then show the same frame before and after */
+async function preview(it){
+  if(it.busy||!it.ready)return;
+  it.busy=true;const el=it.el,b=$('.pv',el),box=$('.cmp',el),r=$('input[type=range]',el);b.disabled=$('.go',el).disabled=r.disabled=true;say(it,'Making a 3 second test…');syncTools();
+  const sink=memSink('video/mp4');
+  try{
+    const M=await getMB(),p=vPlan(it,it.s),d=it.meta.dur,a=Math.max(0,d/2-1.5),z=Math.min(d,a+3);
+    await runConv(it,p,await pickCodec(p),sink,{start:a,end:z},()=>{});
+    const nb=await sink.done(),mid=(z-a)*.6;
+    const grab=async(blob,t)=>{const v=await openIn(M,blob).getPrimaryVideoTrack();return(await new M.CanvasSink(v,{width:it.meta.w,height:it.meta.h,fit:'fill'}).getCanvas(t)).canvas};
+    const pair=[await grab(it.f,a+mid),await grab(nb,mid)];
+    box.innerHTML='<div class="cv"><canvas></canvas><canvas></canvas><span class="chip">Original</span><span class="chip r">Compressed</span></div><label class="cl">Drag to compare<input type="range" min="0" max="100" value="50"></label>';
+    box.querySelectorAll('canvas').forEach((c,i)=>{c.width=it.meta.w;c.height=it.meta.h;c.getContext('2d').drawImage(pair[i],0,0)});
+    const top=box.querySelectorAll('canvas')[1],sl=$('input',box),cut=()=>{top.style.clipPath='inset(0 0 0 '+sl.value+'%)';sl.style.setProperty('--v',sl.value+'%')};sl.oninput=cut;cut();
+    box.hidden=false;say(it,'Left is the original, right is compressed. Move the main slider and test again if you want.');
+  }catch(e){console.error(e);say(it,(e&&e.message)||String(e),true)}
+  finally{sink.drop();it.busy=false;it.conv=null;it.stopped=false;b.disabled=$('.go',el).disabled=r.disabled=false;syncTools()}
 }
 
 /* ---------- other files (zip) ---------- */
@@ -309,14 +354,15 @@ async function zipOne(it){
 
 /* ---------- cards ---------- */
 const KL={image:'Image',video:'Video',file:'File'};
+const noFit=it=>{it.fit=0;const n=it.kind==='video'&&$('.opts input',it.el);if(n)n.value=''};
 function card(it){
   const el=it.el=document.createElement('article');el.className='card';
   el.innerHTML=`<div class="thumb"></div><div class="info">
 <div class="top"><b class="name"></b><span class="badge">${KL[it.kind]}</span><button class="x" type="button" aria-label="Remove file">✕</button></div>
 <div class="sizes"><span class="orig"></span><span class="arr" aria-hidden="true">→</span><span class="est">…</span><span class="save"></span></div>
 <div class="sl"><label for="s${it.id}">Compression <output></output></label><input id="s${it.id}" type="range" min="0" max="100" step="1"><div class="ends"><span>Light, best quality</span><span>Max, smallest file</span></div></div>
-<div class="opts"></div><div class="detail"></div><div class="bar" hidden><i></i></div>
-<div class="acts"><button class="go main" type="button">Compress</button><button class="get hotb" type="button" hidden>Save</button><button class="stop" type="button" hidden>Stop</button><span class="msg" role="status"></span></div></div>`;
+<div class="opts"></div><div class="look"></div><div class="detail"></div><div class="cmp" hidden></div><div class="bar" hidden><i></i></div>
+<div class="acts"><button class="go main" type="button">Compress</button>${it.kind==="video"?'<button class="pv" type="button">Test quality</button>':""}<button class="get hotb" type="button" hidden>Save</button><button class="stop" type="button" hidden>Stop</button><span class="msg" role="status"></span></div></div>`;
   $('.name',el).textContent=it.f.name;$('.name',el).title=it.f.name;
   $('.orig',el).textContent=fmtB(it.f.size);
   const th=$('.thumb',el);it.url=URL.createObjectURL(it.f);
@@ -328,23 +374,18 @@ function card(it){
     opts.innerHTML=`<label>Format <select><option value="jpg">JPG, works everywhere</option><option value="webp">WebP, smaller</option><option value="png">PNG, lossless</option></select></label>`;
     const sel=$('select',opts);sel.value=it.fmt;sel.onchange=()=>{it.fmt=sel.value;refresh(it)};
   }else if(it.kind==='video'){
-    opts.innerHTML=`<label>Fit under <input type="number" min="1" step="any" inputmode="decimal" placeholder="25"> MB</label><span class="hint">Type a size and the slider moves to match.</span>`;
-    const inp=$('input',opts);inp.onchange=()=>fitTo(it,parseFloat(inp.value));
+    opts.innerHTML=`<label>Resolution <select><option value="0">Keep original</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option></select></label><label>Fit under <input type="number" min="1" step="any" inputmode="decimal" placeholder="25"> MB</label>`;
+    const inp=$('input',opts);inp.onchange=()=>{const n=parseFloat(inp.value);it.fit=n>0?n*1048576:0;refresh(it)};
+    const rs=$('select',opts);rs.onchange=()=>{it.res=+rs.value;refresh(it)};$('.pv',el).onclick=()=>preview(it);
     if(it.f.size>5e8)opts.insertAdjacentHTML('beforeend','<span class="hint">Big video: this can take several minutes. Keep this tab open and your device plugged in.</span>');
   }else opts.innerHTML='<span class="hint">Packed into a .zip. Files that are already compressed (JPG, MP4, ZIP, most PDFs) barely shrink.</span>';
-  const r=$('input[type=range]',el);r.oninput=()=>{it.s=+r.value;refresh(it)};
+  const r=$('input[type=range]',el);r.oninput=()=>{it.s=+r.value;noFit(it);refresh(it)};
   $('.go',el).onclick=()=>compress(it);
   $('.get',el).onclick=()=>saveBlob(it.out,it.outName,(t,e)=>say(it,t,e));
   $('.stop',el).onclick=()=>{if(it.conv){it.stopped=true;it.conv.cancel()}};
   $('.x',el).onclick=()=>{if(it.conv){it.stopped=true;it.conv.cancel()}URL.revokeObjectURL(it.url);if(it.outUrl)URL.revokeObjectURL(it.outUrl);if(it.drop)it.drop();items.splice(items.indexOf(it),1);el.remove();syncTools()};
   th.onclick=()=>{if(it.kind!=='image'||!it.outUrl)return;it.before=!it.before;$('img',th).src=it.before?it.url:it.outUrl;$('.chip',th).textContent=it.before?'Before':'After'};
   list.append(el);
-}
-function fitTo(it,mb){
-  if(!(mb>0)||!it.meta)return;const T=mb*1048576;let s=100;
-  for(let i=0;i<=100;i++)if(vPlan(it,i).est*1.03<=T){s=i;break}
-  it.s=s;refresh(it);const e=vPlan(it,s).est;
-  e*1.03>T?say(it,'The smallest this can get is about '+fmtB(e)+'.',true):say(it,'Slider set to '+s+'% to fit under '+mb+' MB.');
 }
 async function init(it){
   try{
@@ -370,7 +411,12 @@ function refresh(it){
   r.value=s;r.style.setProperty('--v',s+'%');$('output',el).textContent=s+'%';
   if(it.out)stale(it);
   if(!it.ready)return;
-  if(it.kind==='video'){const p=vPlan(it,s),m=it.meta;$('.detail',el).textContent=`${m.w}×${m.h} → ${p.ow}×${p.oh} · ${mbps(p.vbr)} video${p.abr?' · '+p.abr/1e3+' kbps audio':''} · ${hms(m.dur)} long`;setEst(it,p.est,true);return}
+  if(it.kind==='video'){
+    const p=vPlan(it,s),m=it.meta,lk=$('.look',el);$('.cmp',el).hidden=true;
+    if(it.fit)$('output',el).textContent='set by size';
+    lk.textContent=p.look+(p.tight?'. This video is already heavily compressed, so it cannot shrink much without looking worse.':'.');lk.classList.toggle('no',p.q<.42);
+    $('.detail',el).textContent=`${m.w}×${m.h} → ${p.ow}×${p.oh} · ${mbps(p.vbr)} video${m.audio?(m.acopy?' · original sound kept':' · 160 kbps sound'):' · no sound'} · ${hms(m.dur)} long`;
+    setEst(it,p.est,true);if(it.fit&&p.est>it.fit)say(it,'That size is too small for this video. '+fmtB(p.est)+' is the lowest.',true);else say(it,'');return}
   if(it.kind==='image'){const p=iPlan(it,s);$('.detail',el).textContent=`${p.W}×${p.H} → ${p.w}×${p.h} · ${p.png?'lossless':'quality '+Math.round(p.q*100)+'%'}`}
   else $('.detail',el).textContent='Zip level '+lvl(s)+' of 9';
   $('.est',el).textContent='…';clearTimeout(it.t);it.t=setTimeout(()=>estimate(it),180);
@@ -385,6 +431,7 @@ async function estimate(it){
 async function compress(it){
   if(it.busy||it.bad||!it.ready||it.out)return;
   it.busy=true;const el=it.el,go=$('.go',el),stop=$('.stop',el),bar=$('.bar',el);
+  const ctl=el.querySelectorAll('.sl input,.opts select,.opts input,.pv');ctl.forEach(c=>c.disabled=true);
   go.disabled=true;say(it,it.kind==='video'?'Starting… Keep this tab open.':'Compressing…');bar.hidden=false;setBar(it,it.kind==='image'?-1:0);syncTools();
   let wl=null;if(it.f.size>1e8)try{wl=await navigator.wakeLock.request('screen')}catch(e){}
   try{
@@ -395,7 +442,7 @@ async function compress(it){
     it.out=r.blob;it.outName=it.kind==='file'?base(it.f.name)+'.zip':base(it.f.name)+'-compressed.'+r.ext;
     setEst(it,r.blob.size,false);
     const d=pct(it.f.size,r.blob.size);
-    say(it,d>0?'Done. '+fmtB(it.f.size-r.blob.size)+' smaller.':'Done, but it is not smaller. Keep your original or move the slider right.',d<=0);
+    say(it,d>0?'Done. '+fmtB(it.f.size-r.blob.size)+' smaller.'+(r.note||''):'Done, but it is not smaller. Keep your original or move the slider right.',d<=0||!!r.note);
     go.hidden=true;$('.get',el).hidden=false;
     it.outUrl=URL.createObjectURL(r.blob);const th=$('.thumb',el);
     if(it.kind==='image'){$('img',th).src=it.outUrl;th.insertAdjacentHTML('beforeend','<span class="chip">After</span>');th.title='Tap to compare before and after'}
@@ -404,7 +451,7 @@ async function compress(it){
     console.error(e);
     if(it.stopped||(e&&e.name==='ConversionCanceledError'))say(it,'Stopped.');
     else say(it,(e&&e.message)||String(e),true);
-  }finally{if(wl)wl.release().catch(()=>{});it.busy=false;it.conv=null;it.stopped=false;go.disabled=false;stop.hidden=true;bar.hidden=true;syncTools()}
+  }finally{if(wl)wl.release().catch(()=>{});it.busy=false;it.conv=null;it.stopped=false;ctl.forEach(c=>c.disabled=false);go.disabled=false;stop.hidden=true;bar.hidden=true;syncTools()}
 }
 
 /* ---------- toolbar ---------- */
@@ -426,7 +473,7 @@ function add(files){
 }
 pick.onchange=()=>{add([...pick.files]);pick.value=''};
 const setAll=()=>{all.style.setProperty('--v',all.value+'%');$('#allv').textContent=all.value+'%'};setAll();
-all.oninput=()=>{setAll();for(const it of items){if(it.busy)continue;it.s=+all.value;refresh(it)}};
+all.oninput=()=>{setAll();for(const it of items){if(it.busy)continue;it.s=+all.value;noFit(it);refresh(it)}};
 $('#goall').onclick=async()=>{for(const it of items.slice())if(items.includes(it)&&!it.out)await compress(it)};
 $('#clear').onclick=()=>{for(const it of items.slice())$('.x',it.el).click()};
 let allZip=null;
